@@ -57,6 +57,9 @@ namespace Navigation.Demos
             ag.StoppingDistance = 3;
             ecb.SetComponent(agentPrefab, ag);
 
+            // 出生Y取代理中心高度，避免陷入地面
+            float spawnHeight = ag.Height * 0.5f;
+
             hasSpawned = true;
 
             // 环配置来自GTSpawner的Inspector数组，Baker烘成buffer
@@ -91,10 +94,10 @@ namespace Navigation.Demos
                     Color rgbColor = Color.HSVToRGB(newColor.x, newColor.y, newColor.z);
                     rgbColor.a = 1;
 
-                    // 代理在圆周上的生成位置，Y=1避免陷入地面
+                    // 代理在圆周上的生成位置，Y取代理中心高度避免陷入地面
                     float3 spawnPos = new float3(
                         math.cos((math.PI * 2) / count * i) * radius,
-                        1,
+                        spawnHeight,
                         math.sin((math.PI * 2) / count * i) * radius);
 
                     // 出生点落在障碍里就跳过：否则代理一出生就在红格中，寻路也救不回来
