@@ -9,7 +9,6 @@ using UnityEngine.Profiling;
 namespace Navigation
 {
     /// <summary>
-    /// 寻路编排系统只做三件事：
     /// 1. 每帧把网格节点数据拷成NativeArray（供算法使用）；
     /// 2. 调度A*（调度入口在AStar/AStarPathfinder.cs，搜索算法在AStar/AStarSearch.cs，本系统不含搜索逻辑）；
     /// 3. 同帧Complete，保证下游AgentMovementSystem能读到结果
@@ -17,6 +16,7 @@ namespace Navigation
     [UpdateAfter(typeof(PathfindingRequestSystem))]
     partial struct PathfindingSystem : ISystem
     {
+        // 类似凭证，告诉chunk我就要取存储Entities的连续内存数据
         private EntityTypeHandle EntityTypeHandle;
 
         // 寻路操作Entity的查询，OnCreate里建一次，OnUpdate复用
@@ -79,10 +79,11 @@ namespace Navigation
                     nodes[i] = nodesBufferComponents[i].Node;
                 }
 
-                // 对每个Archetype Chunk内部的所有寻路操作Entities都用AStarPathfinder.Schedule来调度A*
+                // 对每个Archetype Chunk内部的所有包含PathfindingResult和PathfindingOperation的Entities都用AStarPathfinder.Schedule来调度A*
                 foreach (var archetypeChunk in chunks)
                 {
-                    AStarPathfinder.Schedule(archetypeChunk, grid, gridLocalTransform, nodes,
+                    AStarPathfinder.Schedule(
+                            archetypeChunk, grid, gridLocalTransform, nodes,
                             SystemAllOperations, SystemAllResults, SystemAllPathPoints, EntityTypeHandle, new JobHandle())
                         .Complete(); // 同帧完成寻路
                 }

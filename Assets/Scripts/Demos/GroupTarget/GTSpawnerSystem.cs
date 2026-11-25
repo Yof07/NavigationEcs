@@ -63,6 +63,7 @@ namespace Navigation.Demos
             hasSpawned = true;
 
             // 环配置来自GTSpawner的Inspector数组，Baker烘成buffer
+            // GetSingletonBuffer要求恰好只有一个实体持有DynamicBuffer
             DynamicBuffer<SpawnRing> rings = SystemAPI.GetSingletonBuffer<SpawnRing>();
 
             // 出生点过滤用的网格快照（本系统排在CheckObstacles之后，节点已扫过）

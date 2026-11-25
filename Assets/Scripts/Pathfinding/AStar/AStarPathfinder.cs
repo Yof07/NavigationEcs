@@ -5,6 +5,7 @@ using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
 using Unity.Transforms;
+using UnityEngine;
 
 namespace Navigation
 {
@@ -31,7 +32,7 @@ namespace Navigation
             // 每个Job需要独立的节点数组副本（并行Job间不能共享写入）
             NativeArray<GridNode> newN = new NativeArray<GridNode>(_nodes.Length, Allocator.TempJob);
             NativeArray<GridNode>.Copy(_nodes, newN);
-
+        
             AStarSearchJob searchJob = new AStarSearchJob()
             {
                 OperationEntities = _chunk.GetNativeArray(_entityTypeHandle), // 本Chunk中的操作Entity列表
@@ -57,7 +58,7 @@ namespace Navigation
     [BurstCompile(CompileSynchronously = true)]
     public struct AStarSearchJob : IJobParallelFor
     {
-        // 本Chunk中的操作Entity列表（只读）
+        // 本Chunk中的寻路操作Entity列表（只读）
         [ReadOnly]
         public NativeArray<Entity> OperationEntities;
 
@@ -78,7 +79,7 @@ namespace Navigation
         public Grid JobGrid;
         public LocalTransform JobGridLocalTransform;
 
-        public void Execute(int index)
+        public void Execute(int index)  // index的含义是chunk内寻路操作Entity的索引
         {
             Entity e = OperationEntities[index];
             PathfindingResult res = JobAllResults[e];
@@ -96,7 +97,7 @@ namespace Navigation
                     Grid = JobGrid,
                     GridLocalTransform = JobGridLocalTransform,
                 };
-
+                
                 parallelSearch.Execute(); // 执行A* 算法
             }
         }

@@ -12,7 +12,7 @@ namespace Navigation
     public static class PathFollowing
     {
         /// <summary>
-        /// 障碍射线的起点：脚底上方0.1米（避免与地面碰撞体抢先命中）
+        /// 障碍射线的起点：脚底上方0.1米，和地面有距离又避免太高掠过障碍物
         /// 代理中心固定在Height/2，所以底部是Position - Up * (Height/2)，不能减整个Height
         /// </summary>
         public static float3 ObstacleRayOrigin(float3 _center, in Agent _agent)
@@ -38,7 +38,7 @@ namespace Navigation
         }
 
         /// <summary>
-        /// 按当前路径点推进索引：
+        /// 按当前路径点推进索引，即推进PathFollower的TargetIndex字段步进：
         /// - 非最后一个点：阈值 = Radius + NextTargetTouchDistance（负值取Grid.NodeSize）；
         /// - 最后一个点：阈值 = _lastPointTouchDistance（阶段2用Radius + StoppingDistance，阶段4只用Radius）
         /// </summary>
@@ -52,7 +52,7 @@ namespace Navigation
         {
             float3 point = CurrentPoint(_path, _agent, _follower.TargetIndex);
 
-            if (_follower.TargetIndex != _path.Length - 1)
+            if (_follower.TargetIndex != _path.Length - 1)  // 非终点
             {
                 float nextTouchDistance = _agent.NextTargetTouchDistance < 0
                     ? _nodeSize
@@ -81,12 +81,12 @@ namespace Navigation
         /// <summary>朝移动方向平滑旋转</summary>
         public static void ApplyRotation(ref LocalTransform _transform, float3 _direction, float _turnSpeed, float _deltaTime)
         {
-            quaternion destRot = quaternion.LookRotationSafe(_direction, _transform.Up());
-            float ang = math.angle(destRot, _transform.Rotation);
+            quaternion destRot = quaternion.LookRotationSafe(_direction, _transform.Up());  // 目标旋转
+            float ang = math.angle(destRot, _transform.Rotation);   // 旋转值
 
             if (math.abs(ang) > 0.01f)
             {
-                float angStep = math.min(ang, math.radians(_deltaTime * _turnSpeed));
+                float angStep = math.min(ang, math.radians(_deltaTime * _turnSpeed));   // 旋转值可能比当前帧能旋转的更小，所以取最小值
                 _transform.Rotation = math.slerp(_transform.Rotation, destRot, angStep / ang);
             }
         }

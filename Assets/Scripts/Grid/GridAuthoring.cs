@@ -66,6 +66,7 @@ namespace Navigation
         {
             public override void Bake(GridAuthoring authoring)
             {
+                // TransformUsageFlags.Dynamic：告诉烘焙时的Transform烘焙系统，这个entity的实时位置会动态更新，所以它会挂载上LocalTransform和LocalToWorld组件
                 var entity = GetEntity(TransformUsageFlags.Dynamic);
 
                 // 保存Grid Entity引用供GridUtility外部访问

@@ -43,8 +43,10 @@ namespace Navigation
         public LocalTransform GridLocalTransform;
 
         // 工作节点数组（从主数组复制，A* 过程中修改G/H/PreviousNodeIndex值）
-        [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion] public NativeArray<GridNode> Nodes;
-        [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion] public NativeArray<GridNode> NewNodes;
+        [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion] 
+        public NativeArray<GridNode> Nodes;
+        [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion] 
+        public NativeArray<GridNode> NewNodes;
 
         public void Execute()
         {
@@ -194,7 +196,7 @@ namespace Navigation
                 }
 
                 neighboursOffsetIndecies.Dispose();
-            }
+            }   // While (openNodes.Length > 0) End
 
             // ===== 未找到路径：返回距目标最近的节点的路径 =====
             if (!targetFound)

@@ -56,11 +56,11 @@ namespace Navigation
 
         /// <summary>
         /// 当前追踪的路径点索引（在PathBuffer中的位置）
-        /// TargetIndex映射一个PathBuffer ，即当前路径点(每个PathBuffer存储一个路径点)
+        /// TargetIndex映射一个PathBuffer ，即当前路径点(每个PathBuffer元素存储一个路径点，PathBuffer数组缓存一整条路径)
         /// </summary>
         public int TargetIndex;
 
-        /// <summary>是否已到达最终目的地（移动状态机终态；由AgentMovementSystem读写）</summary>
+        /// <summary>是否已到达最终目的地，索引超出路径长度或agent到达目标位置（移动状态机终态；由AgentMovementSystem读写）</summary>
         public bool DestinationReached;
     }
 

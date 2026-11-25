@@ -22,7 +22,7 @@ namespace Navigation
     /// 同时挂载在：
     /// 1. 寻路操作Entity（临时）：PathfindingSystem写入结果
     /// 2. 代理Entity（持久）：AgentMovementSystem从操作Entity复制到此处后跟随
-    /// InternalBufferCapacity(0) 表示所有数据存储在堆内存中，路径长度不受限制
+    /// InternalBufferCapacity(0) 表示所有数据存储在堆内存中而不在chunk中，路径长度不受限制
     /// </summary>
     [InternalBufferCapacity(0)]
     public struct PathBuffer : IBufferElementData
