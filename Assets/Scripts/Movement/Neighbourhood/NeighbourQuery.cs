@@ -23,29 +23,31 @@ namespace Navigation
         /// </summary>
         private void WriteNeighboursWithKdTree(
             NativeList<float3> _avoidanceAgentsPositions,
-            int _kNeighbours,
+            int _kNeighbours,   // 包含自身
             NativeArray<Entity> _avAgEnts)
         {
             // 构建KD-Tree并执行批量K近邻查询
             var results = new NativeArray<int>(_avoidanceAgentsPositions.Length * _kNeighbours, Allocator.TempJob);
             var knnContainer = new KnnContainer(_avoidanceAgentsPositions.AsArray(), false, Allocator.TempJob);
 
+            // 构建KD-Tree，在单个worker线程上执行
             var rebuildJob = new KnnRebuildJob(knnContainer);
-            rebuildJob.Schedule().Complete(); // 构建KD-Tree
+            rebuildJob.Schedule().Complete(); 
 
-            // 并行查询每个代理的K近邻（结果存储在results数组中）
+            // 多个worker线程并行查询每个代理的K近邻（结果存储在results数组中，results存储的是避障代理数组的下标），
+            //      将待处理避障代理数量分成多份，每份交给一个worker线程，即每个worker线程抢包处理batch个避障代理的K近邻查询
             // batchSize至少为1：代理数 < 32时Length / 32会算出0，ScheduleBatch不接受0
             var batchQueryJob = new QueryKNearestBatchJob(knnContainer, _avoidanceAgentsPositions.AsArray(), results);
             batchQueryJob.ScheduleBatch(_avoidanceAgentsPositions.Length, math.max(1, _avoidanceAgentsPositions.Length / 32)).Complete();
 
-            // 将KNN查询结果写入每个代理的邻居缓冲区（过滤掉自身）
+            // 将KNN查询结果写入每个代理的邻居缓冲区（过滤掉自身），写结果时根据results内存储的下标在avAgents数组中找到对应的避障代理
             for (int i = 0; i < _avAgEnts.Length; i++)
             {
                 Entity e = _avAgEnts[i];
                 DynamicBuffer<NeighbourBuffer> neighbours = AllAgentsNeighbours[e];
                 neighbours.Clear();
 
-                // 可能出现周围代理数量不足k个的情况
+                // 可能出现代理数量不足k个的情况
                 int n = math.min(_kNeighbours, _avAgEnts.Length);
 
                 // 遍历代理周围的要避开的代理

@@ -99,6 +99,7 @@ namespace KNN
 		/// <summary>
 		/// 排列数组（Permutation Array），长度与Points相同
 		/// 存储Points中各点的间接索引，KD树构建时通过重排此数组来组织点的顺序，
+		/// KdNode中的Start、End等字段存储的就是m_permutation的下标
 		/// 避免实际移动Points数组中的元素
 		/// m_permutation[i] 表示当前逻辑第i个点在Points中的原始索引
 		/// </summary>
@@ -122,13 +123,6 @@ namespace KNN
 		NativeArray<int> m_rootNodeIndex;
 
 		/// <summary>
-		/// 构建队列（广度优先），用于迭代构建KD树（代替递归，避免栈溢出且Burst更友好）
-		/// 存储待分割的节点索引，每次取出一个节点进行分割，将新的子节点加入队列
-		/// </summary>
-		[NativeDisableContainerSafetyRestriction]
-		NativeQueue<int> m_buildQueue;
-
-		/// <summary>
 		/// 获取根节点数据
 		/// </summary>
 		KdNode RootNode => m_nodes[m_rootNodeIndex[0]];
@@ -144,6 +138,13 @@ namespace KNN
 		/// 供KdTreeVisualizer之类的只读工具遍历树结构，运行期正式逻辑请勿使用
 		/// </summary>
 		public NativeList<KdNode> InternalNodes => m_nodes;
+		
+		/// <summary>
+		/// 构建队列（广度优先），用于迭代构建KD树（代替递归，避免栈溢出且Burst更友好）
+		/// 存储待分割的节点索引，每次取出一个节点进行分割，将新的子节点加入队列
+		/// </summary>
+		[NativeDisableContainerSafetyRestriction]
+		NativeQueue<int> m_buildQueue;
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
 		// Note: MUST be named m_Safey, m_DisposeSentinel exactly
@@ -164,88 +165,12 @@ namespace KNN
 #endif
 
 		/// <summary>
-		/// 每个叶节点最多包含的点数量
-		/// 当一个节点的点数 <= 此值时，不再继续分割（成为叶节点）
+		/// 每个叶节点最多包含的点数量，当一个节点的点数小于这个值时，不再继续分割（成为叶节点）
 		/// 值越小：树更深，查询精确剪枝更多，但节点开销更大
 		/// 值越大：树更浅，叶节点遍历点数更多，但节点开销更小
 		/// 64是经验上的较优值
 		/// </summary>
 		const int c_maxPointsPerLeafNode = 64;
-
-		/// <summary>
-		/// KNN单次查询的临时工作内存，包含两个堆
-		///
-		/// 每次查询（QueryKNearest / QueryRange）都会创建一个此结构，查询完毕后立即释放
-		/// 使用Allocator.Temp分配，生命周期在一帧内
-		/// </summary>
-		public struct KnnQueryTemp : IDisposable
-		{
-			/// <summary>
-			/// 最大堆：维护当前已找到的K个最近邻候选
-			/// 堆顶是候选中距离最大的点，用于快速判断新点是否应替换当前最远候选
-			/// 容量固定为K（查询的近邻数量）
-			/// </summary>
-			public MinMaxHeap<int> MaxHeap;
-
-			/// <summary>
-			/// 最小堆：KD树遍历的优先队列，按"最近可能距离"排序待访问节点
-			/// 堆顶是最可能包含近邻的节点（距离最小），优先访问它
-			///
-			/// 容量固定为64，对应树的最大深度约为log_64(n)，
-			/// 在任意时刻堆中最多有左右子节点各一个路径的节点，即树深 * 2
-			/// 假设树最深32层（可处理约2^39个节点），则最多64个节点在堆中
-			/// </summary>
-			public MinMaxHeap<QueryNode> MinHeap;
-
-			/// <summary>
-			/// 创建查询临时内存
-			/// </summary>
-			/// <param name="kCapacity">要查找的近邻数量K（MaxHeap的容量）</param>
-			/// <returns>初始化好的KnnQueryTemp</returns>
-			public static KnnQueryTemp Create(int kCapacity)
-			{
-				KnnQueryTemp temp;
-				temp.MaxHeap = new MinMaxHeap<int>(kCapacity, Allocator.Temp);
-
-				// Min heap keeps track of current stack
-				// The max stack depth is the tree depth
-				// The tree depth is log_c(nodes)
-				// Let's assume people have a tree at most 32 deep (which equals 2^32 * c_maxPointsPerLeafNode ~ 2^39 nodes)
-				// There are left/right nodes -> 64 max on stack at any given time
-				temp.MinHeap = new MinMaxHeap<QueryNode>(64, Allocator.Temp);
-				return temp;
-			}
-
-			/// <summary>
-			/// 将一个KD树节点推入最小堆（待访问节点优先队列）
-			///
-			/// 计算查询点到该节点包围盒最近点的平方距离，作为优先级
-			/// 距离越小，优先级越高（越早被访问）
-			/// </summary>
-			/// <param name="index">节点在m_nodes中的索引</param>
-			/// <param name="closestPoint">查询点到该节点包围盒的最近点（已由调用方计算好）</param>
-			/// <param name="queryPosition">查询点的位置</param>
-			public void PushQueryNode(int index, float3 closestPoint, float3 queryPosition)
-			{
-				float lengthsq = math.lengthsq(closestPoint - queryPosition);
-
-				MinHeap.PushObjMin(new QueryNode
-				{
-					NodeIndex = index,
-					TempClosestPoint = closestPoint,
-					Distance = lengthsq
-				}, lengthsq);
-			}
-
-			/// <summary>
-			/// 释放两个堆的非托管内存
-			/// </summary>
-			public void Dispose()
-			{
-				MaxHeap.Dispose();
-				MinHeap.Dispose();
-			}
-		}
 
 		/// <summary>
 		/// 构造函数，初始化KNN容器并可选地立即构建KD树
@@ -261,6 +186,7 @@ namespace KNN
 			// 预估节点数量：每个叶节点最多c_maxPointsPerLeafNode个点，
 			// 叶节点数约为ceil(n / c_maxPointsPerLeafNode)，内部节点数与叶节点数相近，
 			// 故总节点数约为叶节点数的4倍（保守估计以减少扩容次数）
+			// 4 * ceil(n/64 + 1) + 1 
 			int nodeCountEstimate = 4 * (int) math.ceil(points.Length / (float) c_maxPointsPerLeafNode + 1) + 1;
 			Points = points;
 
@@ -295,6 +221,227 @@ namespace KNN
 				var rebuild = new KnnRebuildJob(this);
 				rebuild.Schedule().Complete();
 			}
+		}
+
+		/// <summary>
+		/// K近邻查询：找出距查询点最近的K个点，将其原始索引写入result（result.Length = K）
+		///
+		/// 与QueryRange相似，但：
+		/// - MaxHeap容量固定为K，不扩容
+		/// - 通过动态更新bssr（当前已找到的最远近邻距离），逐步收紧剪枝条件：
+		///   初始为正无穷，每当MaxHeap满后，将bssr更新为堆顶值（当前最远近邻距离）
+		///   这样后续距离更大的节点会被更快剪枝，效率更高
+		///
+		/// 结果写入顺序：从堆中弹出，即从距离最大到最小（可通过result内容确认）
+		/// 调用方可对结果排序，或使用result索引访问Points
+		/// </summary>
+		/// <param name="queryPosition">查询点的位置</param>
+		/// <param name="result">
+		/// 输出缓冲区，长度决定K值（即要查找多少个近邻）
+		/// 调用方需预分配此NativeSlice且长度 >= 1
+		/// </param>
+		public void QueryKNearest(float3 queryPosition, NativeSlice<int> result)
+		{
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+			AtomicSafetyHandle.CheckReadAndThrow(m_Safety);
+#endif
+
+			var temp = KnnQueryTemp.Create(result.Length);
+			int k = result.Length;
+
+			// Biggest Smallest Squared Radius（当前已知最远近邻的平方距离）
+			// 初始为正无穷（尚未找到任何近邻时，不做距离剪枝）
+			float bssr = float.PositiveInfinity;
+			float3 rootClosestPoint = RootNode.Bounds.ClosestPoint(queryPosition);
+
+			temp.PushQueryNode(m_rootNodeIndex[0], rootClosestPoint, queryPosition);
+
+			while (temp.MinHeap.Count > 0)
+			{
+				QueryNode queryNode = temp.MinHeap.PopObjMin();
+
+				// 若节点到查询点的最短距离 > 当前已知最远近邻，剪枝
+				if (queryNode.Distance > bssr)
+				{
+					continue;
+				}
+
+				KdNode node = m_nodes[queryNode.NodeIndex];
+
+				if (!node.Leaf)
+				{
+					// 内部节点处理（逻辑与QueryRange相同）
+					int partitionAxis = node.PartitionAxis;
+					float partitionCoord = node.PartitionCoordinate;
+					float3 tempClosestPoint = queryNode.TempClosestPoint;
+
+					if (tempClosestPoint[partitionAxis] - partitionCoord < 0)
+					{
+						temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
+						
+						tempClosestPoint[partitionAxis] = partitionCoord;
+
+						if (node.Count != 0)
+						{
+							temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
+						}
+					}
+					else
+					{
+						temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
+						
+						tempClosestPoint[partitionAxis] = partitionCoord;
+
+						if (node.Count != 0)
+						{
+							temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
+						}
+					}
+				}
+				else
+				{
+					// 叶节点：遍历所有点，更新近邻候选
+					for (int i = node.Start; i < node.End; i++)
+					{
+						int index = m_permutation[i];
+						float sqrDist = math.lengthsq(Points[index] - queryPosition);
+
+						if (sqrDist <= bssr)
+						{
+							// 新点距离在当前范围内，尝试加入MaxHeap
+							temp.MaxHeap.PushObjMax(index, sqrDist);
+
+							// 当MaxHeap已满（找到了K个候选），更新剪枝半径
+							// bssr = MaxHeap堆顶值 = 当前K个候选中距离最大的
+							if (temp.MaxHeap.Count == k)
+							{
+								bssr = temp.MaxHeap.HeadValue;
+							}
+						}
+					}
+				}
+			}
+
+			// 将K个近邻索引从MaxHeap写入结果（顺序从远到近）
+			for (int i = 0; i < k; i++)
+			{
+				result[i] = temp.MaxHeap.PopObjMax();
+			}
+
+			temp.Dispose();
+		}
+
+		/// <summary>
+		/// 范围查询：找出所有与查询点距离不超过radius的点，将其原始索引写入result
+		///
+		/// 算法（最优先搜索，Best-First Search）：
+		/// 1. 初始化：将根节点（及到其包围盒的最近点）推入最小堆
+		/// 2. 循环从最小堆中弹出最近节点（距离最小的优先）：
+		///    a. 若该节点到查询点的最短可能距离 > radius²，跳过（不可能包含近邻）
+		///    b. 若为叶节点：遍历其中所有点，将在半径内的点加入MaxHeap（并在需要时扩容）
+		///    c. 若为内部节点：确定查询点在分割平面的哪一侧：
+		///       - 先侧（查询点所在侧）直接推入堆（最近点不变）
+		///       - 远侧将最近点在分割轴上的坐标投影到分割平面，推入堆
+		/// 3. 最小堆清空后，从MaxHeap取出所有结果写入result
+		///
+		/// 注意：MaxHeap会根据结果数量动态扩容（初始32，满后翻倍）
+		/// </summary>
+		/// <param name="queryPosition">查询点的位置</param>
+		/// <param name="radius">查询半径（注意：内部使用平方距离比较，避免sqrt）</param>
+		/// <param name="result">输出：在半径范围内的点的原始索引列表</param>
+		public void QueryRange(float3 queryPosition, float radius, NativeList<int> result)
+		{
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+			AtomicSafetyHandle.CheckReadAndThrow(m_Safety);
+#endif
+			
+			// 初始容量32，不够时动态翻倍（因为范围查询结果数量不定）
+			var temp = KnnQueryTemp.Create(32);
+
+			// Biggest Smallest Squared Radius（最大的"可接受"平方距离）
+			float bssr = radius * radius;
+			float3 rootClosestPoint = RootNode.Bounds.ClosestPoint(queryPosition);
+
+			// 将根节点推入最小堆，开始搜索
+			temp.PushQueryNode(m_rootNodeIndex[0], rootClosestPoint, queryPosition);
+
+			while (temp.MinHeap.Count > 0)
+			{
+				QueryNode queryNode = temp.MinHeap.PopObjMin();
+
+				// 若节点到查询点的最短距离已超出范围，跳过（剪枝）
+				if (queryNode.Distance > bssr)
+				{
+					continue;
+				}
+
+				KdNode node = m_nodes[queryNode.NodeIndex];
+
+				if (!node.Leaf)
+				{
+					// 内部节点：确定查询点在哪一侧，优先访问同侧子节点
+					int partitionAxis = node.PartitionAxis;
+					float partitionCoord = node.PartitionCoordinate;
+					float3 tempClosestPoint = queryNode.TempClosestPoint;
+
+					if (tempClosestPoint[partitionAxis] - partitionCoord < 0)
+					{
+						// 查询点在负侧（tempClosestPoint在分割平面左侧），先访问负子节点
+						temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
+						
+						// 将最近点投影到分割平面（改变分割轴坐标），用于估算远侧（正子节点）的最短距离
+						tempClosestPoint[partitionAxis] = partitionCoord;
+
+						if (node.Count != 0)
+						{
+							temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
+						}
+					}
+					else
+					{
+						// 查询点在正侧，先访问正子节点
+						temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
+						
+						tempClosestPoint[partitionAxis] = partitionCoord;
+
+						if (node.Count != 0)
+						{
+							temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
+						}
+					}
+				}
+				else
+				{
+					// 叶节点：遍历其中所有点，筛选在半径内的点
+					for (int i = node.Start; i < node.End; i++)
+					{
+						int index = m_permutation[i];
+						float sqrDist = math.lengthsq(Points[index] - queryPosition);
+
+						if (sqrDist <= bssr)
+						{
+							// Unlike the k-query we want to keep _all_ objects in range
+							// So resize the heap when pushing this node
+							// 范围查询需要保留所有满足条件的点，不限数量
+							if (temp.MaxHeap.IsFull)
+							{
+								// 容量不足时翻倍扩容
+								temp.MaxHeap.Resize(temp.MaxHeap.Count * 2);
+							}
+
+							temp.MaxHeap.PushObjMax(index, sqrDist);
+						}
+					}
+				}
+			}
+
+			// 从MaxHeap中取出所有结果（顺序不保证）
+			while (temp.MaxHeap.Count > 0)
+			{
+				result.Add(temp.MaxHeap.PopObjMax());
+			}
+
+			temp.Dispose();
 		}
 
 		/// <summary>
@@ -766,9 +913,7 @@ namespace KNN
 				if (lp < rp)
 				{
 					// 两指针还未相遇，交换这两个"错位"的元素
-					int temp = m_permutation[lp];
-					m_permutation[lp] = m_permutation[rp];
-					m_permutation[rp] = temp;
+					(m_permutation[lp], m_permutation[rp]) = (m_permutation[rp], m_permutation[lp]);
 				}
 				else
 				{
@@ -779,224 +924,78 @@ namespace KNN
 		}
 
 		/// <summary>
-		/// 范围查询：找出所有与查询点距离不超过radius的点，将其原始索引写入result
+		/// KNN单次查询的临时工作内存，包含两个堆
 		///
-		/// 算法（最优先搜索，Best-First Search）：
-		/// 1. 初始化：将根节点（及到其包围盒的最近点）推入最小堆
-		/// 2. 循环从最小堆中弹出最近节点（距离最小的优先）：
-		///    a. 若该节点到查询点的最短可能距离 > radius²，跳过（不可能包含近邻）
-		///    b. 若为叶节点：遍历其中所有点，将在半径内的点加入MaxHeap（并在需要时扩容）
-		///    c. 若为内部节点：确定查询点在分割平面的哪一侧：
-		///       - 先侧（查询点所在侧）直接推入堆（最近点不变）
-		///       - 远侧将最近点在分割轴上的坐标投影到分割平面，推入堆
-		/// 3. 最小堆清空后，从MaxHeap取出所有结果写入result
-		///
-		/// 注意：MaxHeap会根据结果数量动态扩容（初始32，满后翻倍）
+		/// 每次查询（QueryKNearest / QueryRange）都会创建一个此结构，查询完毕后立即释放
+		/// 使用Allocator.Temp分配，生命周期在一帧内
 		/// </summary>
-		/// <param name="queryPosition">查询点的位置</param>
-		/// <param name="radius">查询半径（注意：内部使用平方距离比较，避免sqrt）</param>
-		/// <param name="result">输出：在半径范围内的点的原始索引列表</param>
-		public void QueryRange(float3 queryPosition, float radius, NativeList<int> result)
+		public struct KnnQueryTemp : IDisposable
 		{
-#if ENABLE_UNITY_COLLECTIONS_CHECKS
-			AtomicSafetyHandle.CheckReadAndThrow(m_Safety);
-#endif
-			
-			// 初始容量32，不够时动态翻倍（因为范围查询结果数量不定）
-			var temp = KnnQueryTemp.Create(32);
+			/// <summary>
+			/// 最大堆：维护当前已找到的K个最近邻候选
+			/// 堆顶是候选中距离最大的点，用于快速判断新点是否应替换当前最远候选
+			/// 容量固定为K（查询的近邻数量）
+			/// </summary>
+			public MinMaxHeap<int> MaxHeap;
 
-			// Biggest Smallest Squared Radius（最大的"可接受"平方距离）
-			float bssr = radius * radius;
-			float3 rootClosestPoint = RootNode.Bounds.ClosestPoint(queryPosition);
+			/// <summary>
+			/// 最小堆：KD树遍历的优先队列，按"最近可能距离"排序待访问节点
+			/// 堆顶是最可能包含近邻的节点（距离最小），优先访问它
+			///
+			/// 容量固定为64，对应树的最大深度约为log_64(n)，
+			/// 在任意时刻堆中最多有左右子节点各一个路径的节点，即树深 * 2
+			/// 假设树最深32层（可处理约2^39个节点），则最多64个节点在堆中
+			/// </summary>
+			public MinMaxHeap<QueryNode> MinHeap;
 
-			// 将根节点推入最小堆，开始搜索
-			temp.PushQueryNode(m_rootNodeIndex[0], rootClosestPoint, queryPosition);
-
-			while (temp.MinHeap.Count > 0)
+			/// <summary>
+			/// 创建查询临时内存
+			/// </summary>
+			/// <param name="kCapacity">要查找的近邻数量K（MaxHeap的容量）</param>
+			/// <returns>初始化好的KnnQueryTemp</returns>
+			public static KnnQueryTemp Create(int kCapacity)
 			{
-				QueryNode queryNode = temp.MinHeap.PopObjMin();
+				KnnQueryTemp temp;
+				temp.MaxHeap = new MinMaxHeap<int>(kCapacity, Allocator.Temp);
 
-				// 若节点到查询点的最短距离已超出范围，跳过（剪枝）
-				if (queryNode.Distance > bssr)
-				{
-					continue;
-				}
-
-				KdNode node = m_nodes[queryNode.NodeIndex];
-
-				if (!node.Leaf)
-				{
-					// 内部节点：确定查询点在哪一侧，优先访问同侧子节点
-					int partitionAxis = node.PartitionAxis;
-					float partitionCoord = node.PartitionCoordinate;
-					float3 tempClosestPoint = queryNode.TempClosestPoint;
-
-					if (tempClosestPoint[partitionAxis] - partitionCoord < 0)
-					{
-						// 查询点在负侧（tempClosestPoint在分割平面左侧），先访问负子节点
-						temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
-						
-						// 将最近点投影到分割平面（改变分割轴坐标），用于估算远侧（正子节点）的最短距离
-						tempClosestPoint[partitionAxis] = partitionCoord;
-
-						if (node.Count != 0)
-						{
-							temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
-						}
-					}
-					else
-					{
-						// 查询点在正侧，先访问正子节点
-						temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
-						
-						tempClosestPoint[partitionAxis] = partitionCoord;
-
-						if (node.Count != 0)
-						{
-							temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
-						}
-					}
-				}
-				else
-				{
-					// 叶节点：遍历其中所有点，筛选在半径内的点
-					for (int i = node.Start; i < node.End; i++)
-					{
-						int index = m_permutation[i];
-						float sqrDist = math.lengthsq(Points[index] - queryPosition);
-
-						if (sqrDist <= bssr)
-						{
-							// Unlike the k-query we want to keep _all_ objects in range
-							// So resize the heap when pushing this node
-							// 范围查询需要保留所有满足条件的点，不限数量
-							if (temp.MaxHeap.IsFull)
-							{
-								// 容量不足时翻倍扩容
-								temp.MaxHeap.Resize(temp.MaxHeap.Count * 2);
-							}
-
-							temp.MaxHeap.PushObjMax(index, sqrDist);
-						}
-					}
-				}
+				// Min heap keeps track of current stack
+				// The max stack depth is the tree depth
+				// The tree depth is log_c(nodes)
+				// Let's assume people have a tree at most 32 deep (which equals 2^32 * c_maxPointsPerLeafNode ~ 2^39 nodes)
+				// There are left/right nodes -> 64 max on stack at any given time
+				temp.MinHeap = new MinMaxHeap<QueryNode>(64, Allocator.Temp);
+				return temp;
 			}
 
-			// 从MaxHeap中取出所有结果（顺序不保证）
-			while (temp.MaxHeap.Count > 0)
+			/// <summary>
+			/// 将一个KD树节点推入最小堆（待访问节点优先队列）
+			///
+			/// 计算查询点到该节点包围盒最近点的平方距离，作为优先级
+			/// 距离越小，优先级越高（越早被访问）
+			/// </summary>
+			/// <param name="index">节点在m_nodes中的索引</param>
+			/// <param name="closestPoint">查询点到该节点包围盒的最近点（已由调用方计算好）</param>
+			/// <param name="queryPosition">查询点的位置</param>
+			public void PushQueryNode(int index, float3 closestPoint, float3 queryPosition)
 			{
-				result.Add(temp.MaxHeap.PopObjMax());
+				float lengthsq = math.lengthsq(closestPoint - queryPosition);
+
+				MinHeap.PushObjMin(new QueryNode
+				{
+					NodeIndex = index,
+					TempClosestPoint = closestPoint,
+					Distance = lengthsq
+				}, lengthsq);
 			}
 
-			temp.Dispose();
-		}
-
-		/// <summary>
-		/// K近邻查询：找出距查询点最近的K个点，将其原始索引写入result（result.Length = K）
-		///
-		/// 与QueryRange相似，但：
-		/// - MaxHeap容量固定为K，不扩容
-		/// - 通过动态更新bssr（当前已找到的最远近邻距离），逐步收紧剪枝条件：
-		///   初始为正无穷，每当MaxHeap满后，将bssr更新为堆顶值（当前最远近邻距离）
-		///   这样后续距离更大的节点会被更快剪枝，效率更高
-		///
-		/// 结果写入顺序：从堆中弹出，即从距离最大到最小（可通过result内容确认）
-		/// 调用方可对结果排序，或使用result索引访问Points
-		/// </summary>
-		/// <param name="queryPosition">查询点的位置</param>
-		/// <param name="result">
-		/// 输出缓冲区，长度决定K值（即要查找多少个近邻）
-		/// 调用方需预分配此NativeSlice且长度 >= 1
-		/// </param>
-		public void QueryKNearest(float3 queryPosition, NativeSlice<int> result)
-		{
-#if ENABLE_UNITY_COLLECTIONS_CHECKS
-			AtomicSafetyHandle.CheckReadAndThrow(m_Safety);
-#endif
-
-			var temp = KnnQueryTemp.Create(result.Length);
-			int k = result.Length;
-
-			// Biggest Smallest Squared Radius（当前已知最远近邻的平方距离）
-			// 初始为正无穷（尚未找到任何近邻时，不做距离剪枝）
-			float bssr = float.PositiveInfinity;
-			float3 rootClosestPoint = RootNode.Bounds.ClosestPoint(queryPosition);
-
-			temp.PushQueryNode(m_rootNodeIndex[0], rootClosestPoint, queryPosition);
-
-			while (temp.MinHeap.Count > 0)
+			/// <summary>
+			/// 释放两个堆的非托管内存
+			/// </summary>
+			public void Dispose()
 			{
-				QueryNode queryNode = temp.MinHeap.PopObjMin();
-
-				// 若节点到查询点的最短距离 > 当前已知最远近邻，剪枝
-				if (queryNode.Distance > bssr)
-				{
-					continue;
-				}
-
-				KdNode node = m_nodes[queryNode.NodeIndex];
-
-				if (!node.Leaf)
-				{
-					// 内部节点处理（逻辑与QueryRange相同）
-					int partitionAxis = node.PartitionAxis;
-					float partitionCoord = node.PartitionCoordinate;
-					float3 tempClosestPoint = queryNode.TempClosestPoint;
-
-					if (tempClosestPoint[partitionAxis] - partitionCoord < 0)
-					{
-						temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
-						
-						tempClosestPoint[partitionAxis] = partitionCoord;
-
-						if (node.Count != 0)
-						{
-							temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
-						}
-					}
-					else
-					{
-						temp.PushQueryNode(node.PositiveChildIndex, tempClosestPoint, queryPosition);
-						
-						tempClosestPoint[partitionAxis] = partitionCoord;
-
-						if (node.Count != 0)
-						{
-							temp.PushQueryNode(node.NegativeChildIndex, tempClosestPoint, queryPosition);
-						}
-					}
-				}
-				else
-				{
-					// 叶节点：遍历所有点，更新近邻候选
-					for (int i = node.Start; i < node.End; i++)
-					{
-						int index = m_permutation[i];
-						float sqrDist = math.lengthsq(Points[index] - queryPosition);
-
-						if (sqrDist <= bssr)
-						{
-							// 新点距离在当前范围内，尝试加入MaxHeap
-							temp.MaxHeap.PushObjMax(index, sqrDist);
-
-							// 当MaxHeap已满（找到了K个候选），更新剪枝半径
-							// bssr = MaxHeap堆顶值 = 当前K个候选中距离最大的
-							if (temp.MaxHeap.Count == k)
-							{
-								bssr = temp.MaxHeap.HeadValue;
-							}
-						}
-					}
-				}
+				MaxHeap.Dispose();
+				MinHeap.Dispose();
 			}
-
-			// 将K个近邻索引从MaxHeap写入结果（顺序从远到近）
-			for (int i = 0; i < k; i++)
-			{
-				result[i] = temp.MaxHeap.PopObjMax();
-			}
-
-			temp.Dispose();
 		}
 	}
 }
