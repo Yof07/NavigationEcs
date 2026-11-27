@@ -111,9 +111,7 @@ namespace KNN.Jobs
 		/// 所有查询点的位置数组（只读）
 		/// </summary>
 		[ReadOnly] NativeSlice<float3> m_queryPositions;
-
-		// Unity really doesn't like it when we write to the same underlying array
-		// Even if slices don't overlap... So we're just being dangerous here
+		
 		/// <summary>
 		/// 所有查询结果的输出数组（扁平化存储）
 		///
@@ -163,7 +161,6 @@ namespace KNN.Jobs
 		/// <param name="count">本批次要处理的查询点数量</param>
 		public void Execute(int startIndex, int count)
 		{
-			// Write results to proper slice!
 			// 为每个查询点取出对应的结果切片，并执行KNN查询
 			for (int index = startIndex; index < startIndex + count; ++index)
 			{

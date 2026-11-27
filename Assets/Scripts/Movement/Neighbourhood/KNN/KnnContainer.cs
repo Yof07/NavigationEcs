@@ -486,17 +486,17 @@ namespace KNN
 				// 分割当前节点，得到正负两个子节点的索引
 				SplitNode(index, out int posNodeIndex, out int negNodeIndex);
 
-				// 若负子节点的点数仍多于叶节点阈值，则继续分割正子节点
-				// 注意：此处变量名posNodeIndex/negNodeIndex与下面的入队顺序需注意
-				// negNodeIndex对应分割后较小侧（负侧），posNodeIndex对应较大侧（正侧）
+				// 某侧点数仍多于叶节点阈值时继续分割该侧
+				// 上游ArthurBrussee/KNN(2019)此处判断与入队交叉，会留下超大叶子并把空节点入队
+				// 这里按其2018原始递归版语义改为判断谁切谁，若出现异常可还原上游写法
 				if (m_nodes[negNodeIndex].Count > c_maxPointsPerLeafNode)
 				{
-					m_buildQueue.Enqueue(posNodeIndex);
+					m_buildQueue.Enqueue(negNodeIndex);
 				}
 
 				if (m_nodes[posNodeIndex].Count > c_maxPointsPerLeafNode)
 				{
-					m_buildQueue.Enqueue(negNodeIndex);
+					m_buildQueue.Enqueue(posNodeIndex);
 				}
 			}
 		}
@@ -718,11 +718,10 @@ namespace KNN
 		{
 			KdNode parent = m_nodes[parentIndex];
 
-			// center of bounding box
+			// 获取父节点的包围盒及其尺寸
 			KdNodeBounds parentBounds = parent.Bounds;
 			float3 parentBoundsSize = parentBounds.Size;
-
-			// Find axis where bounds are largest
+			
 			// 选择包围盒中最长的轴作为分割轴（0=X, 1=Y, 2=Z）
 			int splitAxis = 0;
 			float axisSize = parentBoundsSize.x;
@@ -738,21 +737,18 @@ namespace KNN
 				splitAxis = 2;
 			}
 
-			// Our axis min-max bounds
+			// 把包围盒与分割轴平行的边的两端坐标分别赋给boundsStart和boundsEnd
 			float boundsStart = parentBounds.Min[splitAxis];
 			float boundsEnd = parentBounds.Max[splitAxis];
-
-			// Calculate the spiting coords
+			
 			// 使用滑动中点算法计算最优分割坐标
 			float splitPivot = CalculatePivot(parent.Start, parent.End, boundsStart, boundsEnd, splitAxis);
-
-			// 'Spiting' array to two sub arrays
+			
 			// 用Hoare划分重排m_permutation，返回分割点索引
 			// [parent.Start, splittingIndex) 中的点坐标 < splitPivot（负侧）
 			// [splittingIndex, parent.End)   中的点坐标 >= splitPivot（正侧）
 			int splittingIndex = Partition(parent.Start, parent.End, splitPivot, splitAxis);
-
-			// Negative / Left node
+			
 			// 负子节点：包围盒的最大坐标在分割轴上被截断为splitPivot
 			float3 negMax = parentBounds.Max;
 			negMax[splitAxis] = splitPivot;
@@ -868,29 +864,12 @@ namespace KNN
 		}
 
 		/// <summary>
-		/// 类Hoare划分算法，将m_permutation[start..end) 重排，
-		/// 使得坐标 < partitionPivot的点排在左边，>= partitionPivot的点排在右边
-		///
-		/// 算法（双指针）：
-		/// - 左指针（lp）从start-1向右移动，跳过所有 < partitionPivot的点（它们已在正确位置）
-		/// - 右指针（rp）从end向左移动，跳过所有 >= partitionPivot的点（它们已在正确位置）
-		/// - 当两指针相遇时（lp >= rp），返回lp作为分割索引
-		/// - 在此之前，若找到一个"越界"的元素，交换lp和rp位置的元素，继续
-		///
-		/// 时间复杂度：O(n)，原地操作（只修改m_permutation，不移动Points数据）
+		/// 类Hoare划分算法，将m_permutation[start..end) 重排使其所映射的点的分布符合kd树的分割规则，
+		///		确保kd节点的StartEnd区间所映射的点在m_permutation中正确分布
+		/// Points原始数据随机分布
 		/// </summary>
-		/// <param name="start">区间起始（含）</param>
-		/// <param name="end">区间结束（不含）</param>
-		/// <param name="partitionPivot">分割值：左侧元素的轴坐标 < pivot，右侧 >= pivot</param>
-		/// <param name="axis">比较使用的坐标轴（0=X, 1=Y, 2=Z）</param>
-		/// <returns>
-		/// 分割索引lp，满足：
-		/// m_permutation[start..lp) 对应的点坐标均 < partitionPivot（左/负侧）
-		/// m_permutation[lp..end)   对应的点坐标均 >= partitionPivot（右/正侧）
-		/// </returns>
 		int Partition(int start, int end, float partitionPivot, int axis)
 		{
-			// note: increasing right pointer is actually decreasing!
 			int lp = start - 1; // left pointer (negative side)，初始在区间左侧外
 			int rp = end;        // right pointer (positive side)，初始在区间右侧外
 
@@ -898,21 +877,20 @@ namespace KNN
 			{
 				do
 				{
-					// move from left to the right until "out of bounds" value is found
 					// 向右移动，直到找到一个坐标 >= partitionPivot的点（它不该在左侧）
 					lp++;
 				} while (lp < rp && Points[m_permutation[lp]][axis] < partitionPivot);
 
 				do
 				{
-					// move from right to the left until "out of bounds" value found
 					// 向左移动，直到找到一个坐标 < partitionPivot的点（它不该在右侧）
 					rp--;
 				} while (lp < rp && Points[m_permutation[rp]][axis] >= partitionPivot);
 
+				// 已找到的两个都不该在所在侧的两个点
 				if (lp < rp)
 				{
-					// 两指针还未相遇，交换这两个"错位"的元素
+					// 若两指针还未相遇，交换这两个"错位"的元素，让其回到该在的一侧
 					(m_permutation[lp], m_permutation[rp]) = (m_permutation[rp], m_permutation[lp]);
 				}
 				else
