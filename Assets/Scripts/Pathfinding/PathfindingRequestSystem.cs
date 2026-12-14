@@ -24,13 +24,11 @@ namespace Navigation
         // 组件查找缓存
         ComponentLookup<PathfindingRequester> AllRequesters;
         ComponentLookup<LocalTransform> AllLocalTransforms;
-        ComponentLookup<PathfindingResult> AllPathfindingResults;
 
         [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
             AllRequesters = state.GetComponentLookup<PathfindingRequester>();
-            AllPathfindingResults = state.GetComponentLookup<PathfindingResult>(true); // 只读
             AllLocalTransforms = state.GetComponentLookup<LocalTransform>(true);         // 只读
         }
 
@@ -39,7 +37,6 @@ namespace Navigation
         {
             AllRequesters.Update(ref state);
             AllLocalTransforms.Update(ref state);
-            AllPathfindingResults.Update(ref state);
 
             EntityCommandBuffer ecb = new EntityCommandBuffer(Allocator.Temp);
 
@@ -147,45 +144,32 @@ namespace Navigation
             
             int count = 0;
 
-            // 给请求代理队列的前count个代理更新或创建寻路操作
+            // 给请求代理队列的前count个代理创建寻路操作
             while (count < pathfindingParameters.MaxPathfindingOpsPerFrame && requestQueue.Length > 0)
             {
-                // 获取请求队列头部的代理的请求组件
-                PathfindingRequester requester = AllRequesters[requestQueue[0].RequestingAgentEntity];
+                Entity agentEntity = requestQueue[0].RequestingAgentEntity;
+                PathfindingRequester requester = AllRequesters[agentEntity];
 
-                if (SystemAPI.Exists(requester.OperationEntity))    // 查看请求组件的寻路操作对应Entity是否存在，
-                                                                    // Exist用当前Entity和EntityManager中的Entity进行版本比对，也会检查EntityManager中的version是否奇数来判断Entity是否有效
+                // 旧操作Entity仍存在时先销毁，统一按新请求创建操作Entity
+                if (SystemAPI.Exists(requester.OperationEntity))
                 {
-                    // 操作Entity已存在：检查寻路是否已经结束，若是则更新这个寻路操作的相关组件（代理位置可能已变化）
-                    
-                    PathfindingResult result = AllPathfindingResults[requester.OperationEntity];    // 获取result判断寻路状况，result是随着操作Entity一起创建的
-                    if (!result.FinishedSearch)
-                    {
-                        // 尚未完成，更新起点坐标（使用当前实时位置）
-                        ecb.SetComponent(requester.OperationEntity, new PathfindingResult());
-                        ecb.SetComponent(requester.OperationEntity, new PathfindingOperation()
-                        {
-                            StartPoint = AllLocalTransforms[requestQueue[0].RequestingAgentEntity].Position,
-                            TargetPoint = requester.Destination
-                        });
-                    }
+                    ecb.DestroyEntity(requester.OperationEntity);
                 }
-                else
-                {
-                    // 操作Entity不存在(游戏开始运行、帧末操作Entity被销毁等)：创建新操作Entity并添加寻路所需组件
-                    Entity e = state.EntityManager.CreateEntity();
-                    requester.OperationEntity = e; // 记录操作Entity引用到代理
 
-                    ecb.AddComponent<PathfindingResult>(e);  // 结果标志（初始false/false）
-                    ecb.AddComponent<PathfindingOperation>(e, new PathfindingOperation()
-                    {
-                        StartPoint = AllLocalTransforms[requestQueue[0].RequestingAgentEntity].Position,
-                        TargetPoint = requester.Destination
-                    });
-                    ecb.AddBuffer<PathBuffer>(e);   // 路径点缓冲区
-                }
+                // 创建新操作Entity并添加寻路所需组件
+                Entity e = state.EntityManager.CreateEntity();
+                requester.OperationEntity = e; // 记录操作Entity引用到代理
+
+                ecb.AddComponent<PathfindingResult>(e);  // 结果标志（初始false/false）
+                ecb.AddComponent<PathfindingOperation>(e, new PathfindingOperation()
+                {
+                    StartPoint = AllLocalTransforms[agentEntity].Position,
+                    TargetPoint = requester.Destination
+                });
+                ecb.AddBuffer<PathBuffer>(e);   // 路径点缓冲区
+
                 // 将更新OperationEntity后的requester写回
-                AllRequesters[requestQueue[0].RequestingAgentEntity] = requester;
+                AllRequesters[agentEntity] = requester;
 
                 requestQueue.RemoveAt(0); // 从队列移除已处理的请求
                 
