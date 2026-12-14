@@ -48,8 +48,8 @@ namespace Navigation
 
             PathfindingParameters pathfindingParameters = new PathfindingParameters();
 
-            // 遍历所有同时拥有Grid + LocalTransform + PathfindingParameters三个组件的网格entity
-            // （不要求"仅拥有"这三个组件；工程中通常只有一个网格entity，本循环实际只执行一次）
+            // 当前工程只支持单Grid，这里的外层循环只是兼容多Grid的外壳（单Grid下只执行一次）
+            // 注意：队列、节点和岛屿缓冲区都按单例读取，多Grid时并不支持
             // 每轮迭代解构出的是"当前匹配entity"身上这三个组件的只读引用包装（RefRO），
             // 用 .ValueRO读值，如需写回则要用RefRW + .ValueRW
             foreach (var (grid, gridLocalTransform, pathfindingParams) in SystemAPI

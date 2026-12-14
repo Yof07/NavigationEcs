@@ -29,7 +29,8 @@ namespace Navigation
             EntityTypeHandle _entityTypeHandle,
             JobHandle _inputDeps)
         {
-            // 每个Job需要独立的节点数组副本（并行Job间不能共享写入）
+            // 每个Job需要独立的节点数组副本
+            // 主要配合[DeallocateOnJobCompletion]所有权的做法，这部分内存可以在Job完成后自动释放无需手动管理
             NativeArray<GridNode> newN = new NativeArray<GridNode>(_nodes.Length, Allocator.TempJob);
             NativeArray<GridNode>.Copy(_nodes, newN);
         
@@ -79,6 +80,7 @@ namespace Navigation
         public Grid JobGrid;
         public LocalTransform JobGridLocalTransform;
 
+        // 处理单个寻路操作Entity
         public void Execute(int index)  // index的含义是chunk内寻路操作Entity的索引
         {
             Entity e = OperationEntities[index];

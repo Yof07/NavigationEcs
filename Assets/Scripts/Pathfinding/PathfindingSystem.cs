@@ -1,4 +1,4 @@
-﻿using Unity.Burst;
+using Unity.Burst;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
@@ -65,12 +65,12 @@ namespace Navigation
             // 复用OnCreate里建的查询，避免每帧重建
             var chunks = PathfindingQuery.ToArchetypeChunkArray(Allocator.Temp);
             
-            // 遍历所有Grid Entity（通常只有一个Grid，后续可能会出现多个带网格的Ecs场景则依然适用）
+            // 当前工程只支持单Grid，外层循环只是兼容多Grid的外壳（单Grid下只执行一次）
             foreach (var (grid, gridLocalTransform, gridEntity) in SystemAPI
                          .Query<Grid, LocalTransform>().WithEntityAccess())
             {
                 // 将网格节点从DynamicBuffer复制到NativeArray（供Job使用）
-                NativeArray<GridNodesBuffer> nodesBufferComponents = SystemAllGridNodes[gridEntity].ToNativeArray(Allocator.Temp);
+                NativeArray<GridNodesBuffer> nodesBufferComponents = SystemAllGridNodes[gridEntity].ToNativeArray(Allocator.Temp);  
                 NativeArray<GridNode> nodes = new NativeArray<GridNode>(nodesBufferComponents.Length, Allocator.TempJob);
 
                 // 复制nodesBufferComponents数据到nodes中
@@ -79,7 +79,7 @@ namespace Navigation
                     nodes[i] = nodesBufferComponents[i].Node;
                 }
 
-                // 对每个Archetype Chunk内部的所有包含PathfindingResult和PathfindingOperation的Entities都用AStarPathfinder.Schedule来调度A*
+                // 对每个Archetype Chunk内部的所有操作Entity都用AStarPathfinder.Schedule来调度A*
                 foreach (var archetypeChunk in chunks)
                 {
                     AStarPathfinder.Schedule(
