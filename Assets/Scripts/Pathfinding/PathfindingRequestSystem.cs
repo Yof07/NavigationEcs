@@ -12,7 +12,7 @@ namespace Navigation
     /// 工作流程：
     /// 1. 检查是否有新的寻路请求（PathfindingRequester.RequestGiven == false）
     /// 2. 若配置了DontPath策略，检查起点和终点是否在同一岛屿，不同则跳过
-    /// 3. 将合法请求加入全局操作队列（PathfindingRequestQueue）
+    /// 3. 将合法请求加入全局寻路请求队列（PathfindingRequestQueueElement）
     /// 4. 每帧从队列头部取出最多MaxPathfindingOpsPerFrame个操作，
     ///    创建对应的寻路操作Entity（含PathfindingOperation + PathfindingResult + PathBuffer）
     ///
@@ -43,8 +43,8 @@ namespace Navigation
 
             EntityCommandBuffer ecb = new EntityCommandBuffer(Allocator.Temp);
 
-            // 获取全局单例：寻路操作队列、节点岛屿ID、节点数组
-            DynamicBuffer<PathfindingRequestQueue> operationsQueue = SystemAPI.GetSingletonBuffer<PathfindingRequestQueue>();
+            // 获取全局单例：寻路请求队列、节点岛屿ID、节点数组
+            DynamicBuffer<PathfindingRequestQueueElement> requestQueue = SystemAPI.GetSingletonBuffer<PathfindingRequestQueueElement>();
             DynamicBuffer<NodeIslandBuffer> nodeIslandIDs = SystemAPI.GetSingletonBuffer<NodeIslandBuffer>();
             DynamicBuffer<GridNodesBuffer> nodes = SystemAPI.GetSingletonBuffer<GridNodesBuffer>();
 
@@ -117,13 +117,13 @@ namespace Navigation
                             }
                         }
  
-                        // ===== 请求队列更新 =====
+                        // ===== 寻路请求队列去重和更新 =====
                         bool entityHasRequest = false;
 
-                        // 检查队列中是否已有此代理的请求（避免重复添加）
-                        for (int i = 0; i < operationsQueue.Length; i++)
+                        // 检查队列中是否早已有此代理的请求，避免重复添加
+                        for (int i = 0; i < requestQueue.Length; i++)
                         {
-                            if (operationsQueue[i].RequestingAgentEntity == entity)
+                            if (requestQueue[i].RequestingAgentEntity == entity)
                             {
                                 entityHasRequest = true;
                                 break;
@@ -132,7 +132,7 @@ namespace Navigation
                         // 队列中没有此代理的请求，新增
                         if (!entityHasRequest)
                         {
-                            operationsQueue.Add(new PathfindingRequestQueue()
+                            requestQueue.Add(new PathfindingRequestQueueElement()
                             {
                                 RequestingAgentEntity = entity
                             });
@@ -147,47 +147,47 @@ namespace Navigation
             
             int count = 0;
 
-            while (count < pathfindingParameters.MaxPathfindingOpsPerFrame && operationsQueue.Length > 0)
+            // 给请求代理队列的前count个代理更新或创建寻路操作
+            while (count < pathfindingParameters.MaxPathfindingOpsPerFrame && requestQueue.Length > 0)
             {
                 // 获取请求队列头部的代理的请求组件
-                PathfindingRequester requester = AllRequesters[operationsQueue[0].RequestingAgentEntity];
+                PathfindingRequester requester = AllRequesters[requestQueue[0].RequestingAgentEntity];
 
                 if (SystemAPI.Exists(requester.OperationEntity))    // 查看请求组件的寻路操作对应Entity是否存在，
                                                                     // Exist用当前Entity和EntityManager中的Entity进行版本比对，也会检查EntityManager中的version是否奇数来判断Entity是否有效
                 {
                     // 操作Entity已存在：检查寻路是否已经结束，若是则更新这个寻路操作的相关组件（代理位置可能已变化）
                     
-                    PathfindingResult result = AllPathfindingResults[requester.OperationEntity];
+                    PathfindingResult result = AllPathfindingResults[requester.OperationEntity];    // 获取result判断寻路状况，result是随着操作Entity一起创建的
                     if (!result.FinishedSearch)
                     {
                         // 尚未完成，更新起点坐标（使用当前实时位置）
                         ecb.SetComponent(requester.OperationEntity, new PathfindingResult());
                         ecb.SetComponent(requester.OperationEntity, new PathfindingOperation()
                         {
-                            StartPoint = AllLocalTransforms[operationsQueue[0].RequestingAgentEntity].Position,
+                            StartPoint = AllLocalTransforms[requestQueue[0].RequestingAgentEntity].Position,
                             TargetPoint = requester.Destination
                         });
                     }
                 }
                 else
                 {
-                    // 操作Entity不存在：创建新操作Entity并添加寻路所需组件
+                    // 操作Entity不存在(游戏开始运行、帧末操作Entity被销毁等)：创建新操作Entity并添加寻路所需组件
                     Entity e = state.EntityManager.CreateEntity();
                     requester.OperationEntity = e; // 记录操作Entity引用到代理
 
                     ecb.AddComponent<PathfindingResult>(e);  // 结果标志（初始false/false）
                     ecb.AddComponent<PathfindingOperation>(e, new PathfindingOperation()
                     {
-                        StartPoint = AllLocalTransforms[operationsQueue[0].RequestingAgentEntity].Position,
+                        StartPoint = AllLocalTransforms[requestQueue[0].RequestingAgentEntity].Position,
                         TargetPoint = requester.Destination
                     });
                     ecb.AddBuffer<PathBuffer>(e);   // 路径点缓冲区
                 }
-
                 // 将更新OperationEntity后的requester写回
-                AllRequesters[operationsQueue[0].RequestingAgentEntity] = requester;
+                AllRequesters[requestQueue[0].RequestingAgentEntity] = requester;
 
-                operationsQueue.RemoveAt(0); // 从队列移除已处理的请求
+                requestQueue.RemoveAt(0); // 从队列移除已处理的请求
                 
                 count++;
             }

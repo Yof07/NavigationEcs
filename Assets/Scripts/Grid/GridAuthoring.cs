@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using Unity.Entities;
 using Unity.Mathematics;
 
@@ -109,7 +109,7 @@ namespace Navigation
                 AddComponent(entity, uniformGridQuerySettings);
 
                 // 添加各种缓冲区（初始为空）
-                AddBuffer<PathfindingRequestQueue>(entity);  // 寻路请求队列
+                AddBuffer<PathfindingRequestQueueElement>(entity);  // 寻路请求队列
                 AddBuffer<NodeIslandBuffer>(entity);  // 岛屿ID缓冲区
 
                 // 初始化节点数组（NodeXCount × NodeYCount个节点，全部默认可通行）

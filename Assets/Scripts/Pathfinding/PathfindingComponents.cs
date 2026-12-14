@@ -53,7 +53,7 @@ namespace Navigation
     /// 然后按MaxPathfindingOpsPerFrame的限制逐帧取出并创建操作Entity
     /// </summary>
     [InternalBufferCapacity(0)]
-    public struct PathfindingRequestQueue : IBufferElementData
+    public struct PathfindingRequestQueueElement : IBufferElementData
     {
         /// <summary>发起寻路请求的代理Entity（用于寻路完成后将路径写回该代理）</summary>
         public Entity RequestingAgentEntity;

@@ -238,7 +238,7 @@ PrefabInstance:
     - target: {fileID: 3928483633273629320, guid: a99545259c068f64a8590a2916243a79,
         type: 3}
       propertyPath: MaxPathfindingOpsPerFrame
-      value: 100
+      value: 32
       objectReference: {fileID: 0}
     - target: {fileID: 3928483633273629320, guid: a99545259c068f64a8590a2916243a79,
         type: 3}
@@ -263,7 +263,7 @@ PrefabInstance:
     - target: {fileID: 6926215829880137814, guid: a99545259c068f64a8590a2916243a79,
         type: 3}
       propertyPath: MaxPathfindingOpsPerFrame
-      value: 100
+      value: 32
       objectReference: {fileID: 0}
     - target: {fileID: 8139563499055481986, guid: a99545259c068f64a8590a2916243a79,
         type: 3}
