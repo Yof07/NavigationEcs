@@ -119,7 +119,7 @@ namespace Navigation.Demos
                     PathfindingRequester requester = new PathfindingRequester()
                     {
                         Destination = spawnPos + (locTransform.Forward() * radius * 2),
-                        RequestEntity = Entity.Null,
+                        OperationEntity = Entity.Null,
                         RequestGiven = false,   // false = 立即触发寻路请求
                     };
 

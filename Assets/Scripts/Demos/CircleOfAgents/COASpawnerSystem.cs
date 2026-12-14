@@ -1,4 +1,7 @@
-﻿using Unity.Burst;
+﻿using System.Collections;
+using System.Collections.Generic;
+using Mono.Cecil;
+using Unity.Burst;
 using Unity.Entities;
 using Unity.Transforms;
 using UnityEngine;
@@ -21,7 +24,7 @@ namespace Navigation.Demos
     [UpdateBefore(typeof(PathfindingRequestSystem))]
     partial struct COASpawnerSystem : ISystem
     {
-        /// <summary>防止重复生成的标志，OnUpdate只执行一次生成逻辑</summary>
+        /// <summary>OnUpdate只执行一次生成逻辑</summary>
         bool hasSpawned;
 
         //[BurstCompile]
@@ -31,7 +34,7 @@ namespace Navigation.Demos
             {
                 return;
             }
-
+            
             EntityCommandBuffer ecb = new EntityCommandBuffer(Allocator.Temp);
 
             Entity agentPrefab = Entity.Null;
@@ -120,7 +123,7 @@ namespace Navigation.Demos
                     PathfindingRequester requester = new PathfindingRequester()
                     {
                         Destination = spawnPos + (locTransform.Forward() * radius * 2),
-                        RequestEntity = Entity.Null,
+                        OperationEntity = Entity.Null,
                         RequestGiven = false,   // false = 立即触发寻路请求
                     };
 

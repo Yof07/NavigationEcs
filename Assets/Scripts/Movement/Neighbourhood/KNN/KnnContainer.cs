@@ -1,28 +1,3 @@
-//MIT License
-//
-//Copyright(c) 2018 Vili Volčini / viliwonka
-//
-//Permission is hereby granted, free of charge, to any person obtaining a copy
-//of this software and associated documentation files (the "Software"), to deal
-//in the Software without restriction, including without limitation the rights
-//to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-//copies of the Software, and to permit persons to whom the Software is
-//furnished to do so, subject to the following conditions:
-//
-//The above copyright notice and this permission notice shall be included in all
-//copies or substantial portions of the Software
-//
-//THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-//IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-//FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-//AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-//LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-//OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-//SOFTWARE
-//
-// Modifed 2019 Arthur Brussee
-// Modified 2025 Ahmed Touil / Athomield
-
 using System;
 using KNN.Internal;
 using KNN.Jobs;
@@ -48,9 +23,6 @@ namespace KNN.Internal
 		/// 等价于C中的malloc，但具有类型安全和对齐信息
 		/// 调用方负责在合适时机通过UnsafeUtility.Free释放内存
 		/// </summary>
-		/// <typeparam name="T">元素类型，必须是unmanaged</typeparam>
-		/// <param name="length">数组元素数量</param>
-		/// <param name="allocator">内存分配器（Temp / TempJob / Persistent）</param>
 		/// <returns>指向分配内存首元素的指针</returns>
 		public static T* AllocArray<T>(int length, Allocator allocator) where T : unmanaged
 		{
@@ -224,7 +196,7 @@ namespace KNN
 		}
 
 		/// <summary>
-		/// K近邻查询：找出距查询点最近的K个点，将其原始索引写入result（result.Length = K）
+		/// K近邻查询：在KD树的帮助下找出距查询点最近的K个点，将其原始索引写入result（result.Length = K）
 		///
 		/// 与QueryRange相似，但：
 		/// - MaxHeap容量固定为K，不扩容
@@ -248,17 +220,16 @@ namespace KNN
 
 			var temp = KnnQueryTemp.Create(result.Length);
 			int k = result.Length;
-
-			// Biggest Smallest Squared Radius（当前已知最远近邻的平方距离）
+			
 			// 初始为正无穷（尚未找到任何近邻时，不做距离剪枝）
-			float bssr = float.PositiveInfinity;
-			float3 rootClosestPoint = RootNode.Bounds.ClosestPoint(queryPosition);
+			float bssr = float.PositiveInfinity;	// Biggest Smallest Squared Radius（当前已知最远近邻的平方距离）
+			float3 rootClosestPoint = RootNode.Bounds.ClosestPoint(queryPosition);		
+			
+			temp.PushQueryNode(m_rootNodeIndex[0], rootClosestPoint, queryPosition);	// 从根节点开始查询
 
-			temp.PushQueryNode(m_rootNodeIndex[0], rootClosestPoint, queryPosition);
-
-			while (temp.MinHeap.Count > 0)
+			while (temp.MinHeap.Count > 0)	// MinHeap里存储的是待查询的节点
 			{
-				QueryNode queryNode = temp.MinHeap.PopObjMin();
+				QueryNode queryNode = temp.MinHeap.PopObjMin();		// QueryNode保存KD树节点索引和该节点在查询时的信息
 
 				// 若节点到查询点的最短距离 > 当前已知最远近邻，剪枝
 				if (queryNode.Distance > bssr)

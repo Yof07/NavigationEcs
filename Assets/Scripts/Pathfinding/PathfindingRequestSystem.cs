@@ -1,4 +1,4 @@
-﻿using Unity.Burst;
+using Unity.Burst;
 using Unity.Entities;
 using Unity.Transforms;
 using Unity.Collections;
@@ -80,7 +80,8 @@ namespace Navigation
                     }
                 }
 
-                // 遍历所有有寻路请求的代理
+                // 遍历所有有寻路请求的代理，如果它们的起点和终点在不同岛屿就跳过，
+                //      如果请求队列中没有这个代理就加入请求队列
                 foreach (var (requester, localTransform, entity) in SystemAPI
                              .Query<RefRW<PathfindingRequester>, RefRO<LocalTransform>>().WithEntityAccess())
                 {
@@ -97,7 +98,7 @@ namespace Navigation
                             GridNode targetNode = GridUtility.WorldPosToNode(requester.ValueRO.Destination, grid.ValueRO,
                                 gridLocalTransform.ValueRO, nodes);
 
-                            // 计算起始节点和目标节点在数组中的一维索引
+                            // 计算起始节点和目标节点在数组中的一维索引来在后续nodeIslandIDs中查找对应的岛屿id
                             int startIndex = 0;
                             if (grid.ValueRO.NodeXCount > grid.ValueRO.NodeYCount)
                                 startIndex = startNode.X + startNode.Y * d;
@@ -116,40 +117,24 @@ namespace Navigation
                             }
                         }
  
-                        // ===== 添加或更新操作队列 =====
+                        // ===== 请求队列更新 =====
                         bool entityHasRequest = false;
 
-                        // 检查队列中是否已有此代理的请求（更新而非重复添加）
+                        // 检查队列中是否已有此代理的请求（避免重复添加）
                         for (int i = 0; i < operationsQueue.Length; i++)
                         {
                             if (operationsQueue[i].RequestingAgentEntity == entity)
                             {
-                                // 更新已有请求的起点（代理可能已移动）
-                                operationsQueue[i] = new PathfindingRequestQueue()
-                                {
-                                    RequestingAgentEntity = entity,
-                                    Operation = new PathfindingOperation()
-                                    {
-                                        StartPoint = localTransform.ValueRO.Position,
-                                        TargetPoint = requester.ValueRO.Destination
-                                    }
-                                };
                                 entityHasRequest = true;
                                 break;
                             }
                         }
-
                         // 队列中没有此代理的请求，新增
                         if (!entityHasRequest)
                         {
                             operationsQueue.Add(new PathfindingRequestQueue()
                             {
-                                RequestingAgentEntity = entity,
-                                Operation = new PathfindingOperation()
-                                {
-                                    StartPoint = localTransform.ValueRO.Position,
-                                    TargetPoint = requester.ValueRO.Destination
-                                }
+                                RequestingAgentEntity = entity
                             });
                         }
 
@@ -159,22 +144,25 @@ namespace Navigation
             }
 
             // ===== 时间分片：每帧最多取出MaxPathfindingOpsPerFrame个操作执行 =====
-            int k = 0;
+            
+            int count = 0;
 
-            while (k < pathfindingParameters.MaxPathfindingOpsPerFrame && operationsQueue.Length > 0)
+            while (count < pathfindingParameters.MaxPathfindingOpsPerFrame && operationsQueue.Length > 0)
             {
-                // 获取队列头部的请求（FIFO先进先出）
+                // 获取请求队列头部的代理的请求组件
                 PathfindingRequester requester = AllRequesters[operationsQueue[0].RequestingAgentEntity];
 
-                if (SystemAPI.Exists(requester.RequestEntity))
+                if (SystemAPI.Exists(requester.OperationEntity))    // 查看请求组件的寻路操作对应Entity是否存在，
+                                                                    // Exist用当前Entity和EntityManager中的Entity进行版本比对，也会检查EntityManager中的version是否奇数来判断Entity是否有效
                 {
-                    // 操作Entity已存在：检查是否还在处理中，若是则更新（代理位置可能已变化）
-                    PathfindingResult result = AllPathfindingResults[requester.RequestEntity];
+                    // 操作Entity已存在：检查寻路是否已经结束，若是则更新这个寻路操作的相关组件（代理位置可能已变化）
+                    
+                    PathfindingResult result = AllPathfindingResults[requester.OperationEntity];
                     if (!result.FinishedSearch)
                     {
                         // 尚未完成，更新起点坐标（使用当前实时位置）
-                        ecb.SetComponent(requester.RequestEntity, new PathfindingResult());
-                        ecb.SetComponent(requester.RequestEntity, new PathfindingOperation()
+                        ecb.SetComponent(requester.OperationEntity, new PathfindingResult());
+                        ecb.SetComponent(requester.OperationEntity, new PathfindingOperation()
                         {
                             StartPoint = AllLocalTransforms[operationsQueue[0].RequestingAgentEntity].Position,
                             TargetPoint = requester.Destination
@@ -183,9 +171,9 @@ namespace Navigation
                 }
                 else
                 {
-                    // 操作Entity不存在：创建新Entity并添加寻路所需组件
+                    // 操作Entity不存在：创建新操作Entity并添加寻路所需组件
                     Entity e = state.EntityManager.CreateEntity();
-                    requester.RequestEntity = e; // 记录操作Entity引用到代理
+                    requester.OperationEntity = e; // 记录操作Entity引用到代理
 
                     ecb.AddComponent<PathfindingResult>(e);  // 结果标志（初始false/false）
                     ecb.AddComponent<PathfindingOperation>(e, new PathfindingOperation()
@@ -196,14 +184,15 @@ namespace Navigation
                     ecb.AddBuffer<PathBuffer>(e);   // 路径点缓冲区
                 }
 
-                // 将更新后的requester（含新的RequestEntity）写回代理
+                // 将更新OperationEntity后的requester写回
                 AllRequesters[operationsQueue[0].RequestingAgentEntity] = requester;
 
                 operationsQueue.RemoveAt(0); // 从队列移除已处理的请求
-                k++;
+                
+                count++;
             }
 
-            ecb.Playback(state.EntityManager);
+            ecb.Playback(state.EntityManager);  // 根据命令记录顺序逐条执行命令
             ecb.Dispose();
         }
     }

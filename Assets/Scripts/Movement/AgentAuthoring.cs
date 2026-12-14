@@ -93,7 +93,7 @@ namespace Navigation
                 PathfindingRequester requester = new PathfindingRequester()
                 {
                     Destination = new float3(authoring.InitialDestination.x, authoring.InitialDestination.y, authoring.InitialDestination.z),
-                    RequestEntity = Entity.Null,
+                    OperationEntity = Entity.Null,
                     RequestGiven = !authoring.HasIntitalDestination,
                 };
 

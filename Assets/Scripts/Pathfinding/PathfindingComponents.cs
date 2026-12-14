@@ -1,4 +1,4 @@
-﻿using Unity.Entities;
+using Unity.Entities;
 using Unity.Collections;
 using Unity.Mathematics;
 
@@ -57,13 +57,10 @@ namespace Navigation
     {
         /// <summary>发起寻路请求的代理Entity（用于寻路完成后将路径写回该代理）</summary>
         public Entity RequestingAgentEntity;
-
-        /// <summary>该代理的寻路操作数据（起点和终点）</summary>
-        public PathfindingOperation Operation;
     }
 
     /// <summary>
-    /// 寻路请求组件，代理通过此组件向寻路系统提交请求
+    /// 寻路请求组件，代理通过此组件向寻路系统提交请求，每个请求有一个
     /// 将RequestGiven置为false即可触发新的寻路请求
     ///
     /// 归属Pathfinding：它是Movement ↔ Pathfinding的契约，
@@ -85,6 +82,6 @@ namespace Navigation
         /// 对应的寻路操作Entity（由PathfindingRequestSystem自动创建和管理）
         /// 不要手动设置此值
         /// </summary>
-        public Entity RequestEntity;
+        public Entity OperationEntity;
     }
 }

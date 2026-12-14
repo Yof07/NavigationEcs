@@ -106,17 +106,17 @@ namespace Navigation
                 allAgents.Add(agentEntity);
 
                 // ----- 1a. 检查寻路操作是否完成，完成则复制路径 -----
-                if (pathfindingRequester.ValueRO.RequestEntity != Entity.Null &&
-                    SystemAPI.Exists(pathfindingRequester.ValueRO.RequestEntity))
+                if (pathfindingRequester.ValueRO.OperationEntity != Entity.Null &&
+                    SystemAPI.Exists(pathfindingRequester.ValueRO.OperationEntity))
                 {
-                    PathfindingResult reqResult = AllResults[pathfindingRequester.ValueRO.RequestEntity];
+                    PathfindingResult reqResult = AllResults[pathfindingRequester.ValueRO.OperationEntity];
 
                     if (reqResult.FinishedSearch)
                     {
                         if (reqResult.PathFound)
                         {
                             // 从操作Entity的路径缓冲区复制路径点到代理的路径缓冲区
-                            DynamicBuffer<PathBuffer> reqPathPoints = AllPathPoints[pathfindingRequester.ValueRO.RequestEntity];
+                            DynamicBuffer<PathBuffer> reqPathPoints = AllPathPoints[pathfindingRequester.ValueRO.OperationEntity];
                             DynamicBuffer<PathBuffer> agentPathPoints = state.EntityManager.GetBuffer<PathBuffer>(agentEntity);
 
                             pathFollower.ValueRW.PathAvailable = true;
@@ -131,7 +131,7 @@ namespace Navigation
                         }
 
                         // 路径已读取，销毁临时操作Entity（清理内存）
-                        ecb.DestroyEntity(pathfindingRequester.ValueRO.RequestEntity);
+                        ecb.DestroyEntity(pathfindingRequester.ValueRO.OperationEntity);
                     }
                 }
 
