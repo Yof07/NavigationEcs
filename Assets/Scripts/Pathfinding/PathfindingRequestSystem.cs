@@ -2,6 +2,7 @@ using Unity.Burst;
 using Unity.Entities;
 using Unity.Transforms;
 using Unity.Collections;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace Navigation
@@ -141,13 +142,12 @@ namespace Navigation
             }
 
             // ===== 时间分片：每帧最多取出MaxPathfindingOpsPerFrame个操作执行 =====
-            
-            int count = 0;
+            int count = math.min(pathfindingParameters.MaxPathfindingOpsPerFrame, requestQueue.Length);     // 最多只能取MaxPathfindingOpsPerFrame个请求
 
             // 给请求代理队列的前count个代理创建寻路操作
-            while (count < pathfindingParameters.MaxPathfindingOpsPerFrame && requestQueue.Length > 0)
+            for (int i = 0; i < count; i++)
             {
-                Entity agentEntity = requestQueue[0].RequestingAgentEntity;
+                Entity agentEntity = requestQueue[i].RequestingAgentEntity;
                 PathfindingRequester requester = AllRequesters[agentEntity];
 
                 // 旧操作Entity仍存在时先销毁，统一按新请求创建操作Entity
@@ -170,10 +170,11 @@ namespace Navigation
 
                 // 将更新OperationEntity后的requester写回
                 AllRequesters[agentEntity] = requester;
+            }
 
-                requestQueue.RemoveAt(0); // 从队列移除已处理的请求
-                
-                count++;
+            if (count > 0)
+            {
+                requestQueue.RemoveRange(0, count); // 一次性移除已处理的请求，避免在每次循环中Remove(0),(k×O(n))
             }
 
             ecb.Playback(state.EntityManager);  // 根据命令记录顺序逐条执行命令
