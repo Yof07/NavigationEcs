@@ -307,8 +307,15 @@ namespace Navigation
 
             // =============================================
             // 阶段4：RVO避障代理的移动
+            // 位置和速度先记录，循环结束后统一写回
+            // 避免后处理的代理通过ComponentLookup读到本帧已更新的邻居位置/速度
             // =============================================
-            foreach (var (agent, 
+            
+            // 存储要改变的代理及其对应速度
+            NativeList<Entity> newAgentEntities = new NativeList<Entity>(Allocator.Temp);
+            NativeList<float3> newAgentVelocities = new NativeList<float3>(Allocator.Temp);
+
+            foreach (var (agent,
                          pathFollower, 
                          agentAvoidance, 
                          agentTransform, 
@@ -404,12 +411,31 @@ namespace Navigation
                         agent.ValueRO.TurnSpeed, SystemAPI.Time.DeltaTime);
                 }
 
-                // 更新位置和速度
-                agentTransform.ValueRW.Position += newVel3 * SystemAPI.Time.DeltaTime;
-                agent.ValueRW.CurrentVelocity = newVel3;
+                // 记录本帧结果，不在循环内写回组件
+                newAgentEntities.Add(agentEntity);
+                newAgentVelocities.Add(newVel3);
 
                 orcaLines.Dispose();
+
+            }   // for each agent
+
+            // 循环结束后统一写回位置和速度，防止在之前的循环中下一个代理读取的上一个代理已经改变的位置和速度
+            for (int i = 0; i < newAgentEntities.Length; i++)
+            {
+                Entity agentEntity = newAgentEntities[i];
+                float3 newVel3 = newAgentVelocities[i];
+
+                LocalTransform agentTransform = AllLocalTransforms[agentEntity];
+                agentTransform.Position += newVel3 * SystemAPI.Time.DeltaTime;
+                AllLocalTransforms[agentEntity] = agentTransform;
+
+                Agent agent = AllAgents[agentEntity];
+                agent.CurrentVelocity = newVel3;
+                AllAgents[agentEntity] = agent;
             }
+
+            newAgentEntities.Dispose();
+            newAgentVelocities.Dispose();
 
             // 释放所有临时内存
             avoidanceAgentsPositions.Dispose();
