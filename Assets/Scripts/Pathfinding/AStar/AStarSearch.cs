@@ -30,12 +30,16 @@ namespace Navigation
         public ComponentLookup<PathfindingOperation> AllOperations;
         public ComponentLookup<PathfindingResult> AllResults;
         public BufferLookup<PathBuffer> AllPathPoints;
-
-        // A* Open Set（最小堆，按F代价排序）
+        
+        /// <summary>
+        /// A* Closed Set（哈希集合，O(1) 查找）
+        /// 用来存储那些已经确定代价、不用再重新展开的已探索节点
+        /// 用以在搜索过程中对已探索节点进行去重，利用哈希的特性进行快速查找去重
+        /// </summary>
         [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion]
         public NativeHashSet<GridNode> closedNodes;
 
-        // A* Closed Set（哈希集合，O(1) 查找）
+        // A* Open Set（最小堆，按F代价排序）
         [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion]
         public NativeMinHeap<GridNode> openNodes;
 
@@ -44,9 +48,9 @@ namespace Navigation
 
         // 工作节点数组（从主数组复制，A* 过程中修改G/H/PreviousNodeIndex值）
         [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion] 
-        public NativeArray<GridNode> Nodes;
+        public NativeArray<GridNode> Nodes;     // 只读副本
         [NativeDisableContainerSafetyRestriction, DeallocateOnJobCompletion] 
-        public NativeArray<GridNode> NewNodes;
+        public NativeArray<GridNode> NewNodes;  // 搜索时被改动副本
 
         public void Execute()
         {
@@ -162,7 +166,7 @@ namespace Navigation
                         neighbour.GCost = movementCost;
                         neighbour.HCost = GridUtility.NodeDistance(neighbour, targetNode);
 
-                        // 记录父节点索引（路径回溯用）
+                        // 记录当前节点索引为邻居节点的父节点索引（路径回溯用）
                         int currentNodeIndex;
                         if (Grid.NodeXCount > Grid.NodeYCount)
                             currentNodeIndex = currentNode.X + currentNode.Y * d;
@@ -203,7 +207,8 @@ namespace Navigation
             {
                 operationResult.PathFound = true;
                 operationResult.FinishedSearch = true;
-                RetracePath(startNode, closestNode, Grid, GridLocalTransform, NewNodes, pathBuffer, OperationEntity);
+                // 返回以距离目标最近的节点为终点的路径
+                RetracePath(startNode, closestNode, Grid, GridLocalTransform, NewNodes, pathBuffer, OperationEntity);   
             }
 
             AllResults[OperationEntity] = operationResult;
